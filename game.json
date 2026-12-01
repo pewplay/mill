@@ -1,0 +1,56 @@
+{
+  "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
+  "title": "Mill",
+  "description": "Form mills of three to capture your opponent's pieces in the classic Nine Men's Morris board game. Play the computer or a friend, free in your browser.",
+  "about": "Mill, also known as Nine Men's Morris, is a strategy game that has been played for centuries on boards carved into wood and stone. The board is made of three nested squares joined by lines, giving 24 points where the pieces stand.\n\nEach player has nine pieces. The game starts with the placing phase: players take turns putting one piece on any empty point. Once all pieces are placed, the moving phase begins and you slide a piece along a line to a free neighbouring point. Whenever you line up three of your pieces along a line, you have made a mill and you remove one of your opponent's pieces. Pieces inside a mill are protected unless there is nothing else to take.\n\nWhen a player is down to three pieces, those pieces can fly to any empty point, which makes the endgame tense. You win when your opponent has only two pieces left or cannot move at all.",
+  "howToPlay": "Tap an empty point to place a piece. When all pieces are placed, tap one of your pieces and then a free connected point to move it. Line up three pieces to make a mill, then tap an opponent piece to remove it. Reduce your opponent to two pieces or block every move to win.",
+  "controls": [
+    {
+      "input": "Tap / Click",
+      "action": "Place, select or move a piece"
+    },
+    {
+      "input": "Esc / P",
+      "action": "Pause"
+    }
+  ],
+  "tips": [
+    "The four middle points of the middle square have the most connections.",
+    "Set up a running mill: a piece that can open and close a mill every turn.",
+    "During placement, block every line where your opponent has two pieces.",
+    "Keep your pieces mobile: a player with no moves loses."
+  ],
+  "faq": [
+    {
+      "question": "Is Mill free to play?",
+      "answer": "Yes. Mill is free and runs in your browser, with no download or account."
+    },
+    {
+      "question": "Can I remove a piece that is part of a mill?",
+      "answer": "Only if all of your opponent's pieces are in mills. Otherwise you must choose a piece outside a mill."
+    },
+    {
+      "question": "What does flying mean?",
+      "answer": "A player reduced to three pieces may move a piece to any empty point instead of only to a neighbouring one."
+    }
+  ],
+  "category": "Board",
+  "tags": [
+    "mill",
+    "nine men's morris",
+    "board game",
+    "strategy",
+    "classic"
+  ],
+  "author": "PewPlay",
+  "playMode": "SinglePlayer",
+  "orientation": "any",
+  "cover": "cover.jpg",
+  "screenshots": [
+    "screenshots/1.jpg",
+    "screenshots/2.jpg",
+    "screenshots/3.jpg"
+  ],
+  "added": "2026-12-01",
+  "draft": false
+}

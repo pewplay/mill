@@ -1,324 +1,899 @@
-// ================================================================
-//  MILL — PewPlay
-//  @bg #2b1d12
-//  @accent #e8b04a
-//  @files art.js
-//  Il filetto (Nine Men's Morris): piazza nove pedine, poi muovile;
-//  ogni tris toglie una pedina all'avversario. Volo con tre pedine.
-// ================================================================
+/* Mill by PewPlay — original PewPlay game, revised.
+   Nine Men's Morris rules kept from the original: nine pieces each, placing
+   phase, then sliding along the lines, flying to any empty point with three
+   pieces left, a mill removes an opponent piece (pieces in a mill are
+   protected unless nothing else can be taken), win by leaving the rival
+   with two pieces or no legal move. Computer levels and logic are the
+   original ones (Easy/Normal/Hard = alpha-beta minimax depth 1/2/4).
+   Old save keys kept: opp (0-2 computer level, 3 = 2 players), played,
+   stats {w,l}, muted. Colour alternates by games played, as before,
+   unless the player picks Light or Dark.
+   Turn-based multiplayer: no pewplay-net.js, no latency rule 4a, no
+   lag-test. Online uses the common lobby; the host arbitrates every move
+   and removal (the guest sends only its intention) and broadcasts the
+   public board. Nothing is hidden in Mill.
+   Points 0-23: three rings of eight, clockwise from the top-left corner. */
 (function () {
   'use strict';
-  const { clamp, sfx, store, lerp, easeInOut } = PP;
-  const A = PP.art;
 
-  const GAME_ID = 'mill';
-  const OPP = [
-    { label: 'Easy', desc: 'Looks one move ahead' },
-    { label: 'Normal', desc: 'Sees your next reply' },
-    { label: 'Hard', desc: 'Plans several moves ahead' },
-    { label: '2 players', desc: 'Take turns on one device' },
-  ];
-  // coordinate dei 24 punti su una griglia 7×7
-  const PTS = [];
-  for (let r = 0; r < 3; r++) { const a = r, b = 3, c = 6 - r; PTS.push([a, a], [b, a], [c, a], [c, b], [c, c], [b, c], [a, c], [a, b]); }
-  const ADJ = PTS.map(() => []);
-  for (let r = 0; r < 3; r++) for (let k = 0; k < 8; k++) { const i = r * 8 + k, j = r * 8 + (k + 1) % 8; ADJ[i].push(j); ADJ[j].push(i); }
-  for (const k of [1, 3, 5, 7]) for (let r = 0; r < 2; r++) { const i = r * 8 + k, j = (r + 1) * 8 + k; ADJ[i].push(j); ADJ[j].push(i); }
-  const MILLS = [];
-  for (let r = 0; r < 3; r++) for (const k of [0, 2, 4, 6]) MILLS.push([r * 8 + k, r * 8 + k + 1, r * 8 + (k + 2) % 8]);
-  for (const k of [1, 3, 5, 7]) MILLS.push([k, 8 + k, 16 + k]);
-  const MILLS_OF = PTS.map((_, i) => MILLS.filter(m => m.includes(i)));
+  var GAME_ID = 'mill';
+  var LEVELS = ['Easy', 'Normal', 'Hard'];
+  var MARKS = { 1: '●', 2: '■' };
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  let opp = 1;
-  let pendingRem = -1;
-  let S, turn, removing, sel, over, history, thinking, humanColor, anim, lastMill, hoverP;
-  let geo = {}, btns = {};
+  /* ---------- board geometry (original) ---------- */
+  var PTS = [];
+  for (var r = 0; r < 3; r++) {
+    var a = r, b = 3, c = 6 - r;
+    PTS.push([a, a], [b, a], [c, a], [c, b], [c, c], [b, c], [a, c], [a, b]);
+  }
+  var ADJ = PTS.map(function () { return []; });
+  for (var r2 = 0; r2 < 3; r2++) for (var k = 0; k < 8; k++) {
+    var i1 = r2 * 8 + k, j1 = r2 * 8 + (k + 1) % 8;
+    ADJ[i1].push(j1); ADJ[j1].push(i1);
+  }
+  [1, 3, 5, 7].forEach(function (kk) {
+    for (var rr = 0; rr < 2; rr++) {
+      var i2 = rr * 8 + kk, j2 = (rr + 1) * 8 + kk;
+      ADJ[i2].push(j2); ADJ[j2].push(i2);
+    }
+  });
+  var MILLS = [];
+  for (var r3 = 0; r3 < 3; r3++) [0, 2, 4, 6].forEach(function (kk) {
+    MILLS.push([r3 * 8 + kk, r3 * 8 + kk + 1, r3 * 8 + (kk + 2) % 8]);
+  });
+  [1, 3, 5, 7].forEach(function (kk) { MILLS.push([kk, 8 + kk, 16 + kk]); });
+  var MILLS_OF = PTS.map(function (_, i) {
+    return MILLS.filter(function (m) { return m.indexOf(i) >= 0; });
+  });
+  var RING = ['Outer', 'Middle', 'Inner'];
+  var POS = ['top-left', 'top', 'top-right', 'right', 'bottom-right', 'bottom', 'bottom-left', 'left'];
+  function ptName(i) { return RING[(i / 8) | 0] + ' ' + POS[i % 8]; }
 
-  // stato: b[24], inHand[3], onBoard[3]
-  const newState = () => ({ b: new Array(24).fill(0), hand: [0, 9, 9], on: [0, 0, 0] });
-  const clone = s => ({ b: s.b.slice(), hand: s.hand.slice(), on: s.on.slice() });
-  const inMill = (b, i) => MILLS_OF[i].some(m => m.every(j => b[j] === b[i]));
-  const phase = (s, c) => (s.hand[c] > 0 ? 'place' : s.on[c] === 3 ? 'fly' : 'move');
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function store(k, v) {
+    try {
+      if (v === undefined) {
+        var raw = localStorage.getItem(GAME_ID + ':' + k);
+        return raw === null ? null : JSON.parse(raw);
+      }
+      if (v === null) localStorage.removeItem(GAME_ID + ':' + k);
+      else localStorage.setItem(GAME_ID + ':' + k, JSON.stringify(v));
+    } catch (e) { /* storage full or blocked */ }
+    return null;
+  }
 
+  /* ---------- sound (WebAudio, from code) ---------- */
+  var muted = store('muted') === true;
+  var AC = null, master = null;
+  function audio() {
+    if (!AC) {
+      try {
+        AC = new (window.AudioContext || window.webkitAudioContext)();
+        master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+      } catch (e) { AC = null; }
+    }
+    if (AC && AC.state === 'suspended') AC.resume();
+    return AC;
+  }
+  function tone(freq, dur, type, vol, slide, delay) {
+    if (muted || !audio()) return;
+    var t0 = AC.currentTime + (delay || 0);
+    var o = AC.createOscillator(), g = AC.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t0);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t0 + dur);
+    g.gain.setValueAtTime(vol || 0.08, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  function sClick() { tone(660, 0.07, 'triangle', 0.04); }
+  function sPlace() { tone(300, 0.06, 'triangle', 0.1); tone(1200, 0.03, 'sine', 0.03); }
+  function sMove() { tone(260, 0.06, 'triangle', 0.1); }
+  function sSelect() { tone(520, 0.04, 'sine', 0.06); }
+  function sMill() { tone(660, 0.09, 'triangle', 0.1); tone(880, 0.12, 'triangle', 0.09, null, 0.09); }
+  function sRemove() { tone(180, 0.16, 'sawtooth', 0.07, 100); }
+  function sBad() { tone(160, 0.07, 'square', 0.04); }
+  function sWin() { [392, 523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.2, 'triangle', 0.07, null, i * 0.11); }); }
+  function sLose() { tone(330, 0.28, 'triangle', 0.06, 196); }
+
+  /* ---------- rules (original engine) ---------- */
+  function newState() { return { b: new Array(24).fill(0), hand: [0, 9, 9], on: [0, 0, 0] }; }
+  function clone(s) { return { b: s.b.slice(), hand: s.hand.slice(), on: s.on.slice() }; }
+  function inMill(b, i) {
+    return MILLS_OF[i].some(function (m) { return m.every(function (j) { return b[j] === b[i]; }); });
+  }
+  function phaseOf(s, c) { return s.hand[c] > 0 ? 'place' : s.on[c] === 3 ? 'fly' : 'move'; }
   function moves(s, c) {
-    const out = [], ph = phase(s, c);
-    if (ph === 'place') { for (let i = 0; i < 24; i++) if (!s.b[i]) out.push([-1, i]); return out; }
-    for (let i = 0; i < 24; i++) {
+    var out = [], ph = phaseOf(s, c), i, j;
+    if (ph === 'place') {
+      for (i = 0; i < 24; i++) if (!s.b[i]) out.push([-1, i]);
+      return out;
+    }
+    for (i = 0; i < 24; i++) {
       if (s.b[i] !== c) continue;
-      const targets = ph === 'fly' ? [...Array(24).keys()] : ADJ[i];
-      for (const j of targets) if (!s.b[j]) out.push([i, j]);
+      var targets = ph === 'fly' ? PTS.map(function (_, n) { return n; }) : ADJ[i];
+      for (var t = 0; t < targets.length; t++) { j = targets[t]; if (!s.b[j]) out.push([i, j]); }
     }
     return out;
   }
   function removable(s, c) {
-    const opp = 3 - c, all = [];
-    for (let i = 0; i < 24; i++) if (s.b[i] === opp) all.push(i);
-    const free = all.filter(i => !inMill(s.b, i));
+    var opp = 3 - c, all = [];
+    for (var i = 0; i < 24; i++) if (s.b[i] === opp) all.push(i);
+    var free = all.filter(function (i) { return !inMill(s.b, i); });
     return free.length ? free : all;
   }
-  function apply(s, c, [from, to]) {
-    const n = clone(s);
-    if (from < 0) { n.hand[c]--; n.on[c]++; } else n.b[from] = 0;
-    n.b[to] = c;
+  function applyMove(s, c, mv) {
+    var n = clone(s);
+    if (mv[0] < 0) { n.hand[c]--; n.on[c]++; } else n.b[mv[0]] = 0;
+    n.b[mv[1]] = c;
     return n;
   }
-  const lost = (s, c) => s.hand[c] === 0 && (s.on[c] < 3 || !moves(s, c).length);
+  function lost(s, c) { return s.hand[c] === 0 && (s.on[c] < 3 || !moves(s, c).length); }
+  function millLines(b, to, c) {
+    return MILLS_OF[to].filter(function (m) {
+      return m.every(function (j) { return b[j] === c; });
+    });
+  }
 
-  // ── COMPUTER: minimax con potatura alfa-beta ────
+  /* ---------- computer (original minimax) ---------- */
   function evaluate(s, c) {
-    const o = 3 - c;
+    var o = 3 - c;
     if (lost(s, o)) return 1e5;
     if (lost(s, c)) return -1e5;
-    let v = ((s.on[c] + s.hand[c]) - (s.on[o] + s.hand[o])) * 100;
-    for (const m of MILLS) {
-      const mine = m.filter(i => s.b[i] === c).length, theirs = m.filter(i => s.b[i] === o).length, empty = 3 - mine - theirs;
-      if (mine === 3) v += 30; if (theirs === 3) v -= 30;
-      if (mine === 2 && empty === 1) v += 18; if (theirs === 2 && empty === 1) v -= 22;
-    }
+    var v = ((s.on[c] + s.hand[c]) - (s.on[o] + s.hand[o])) * 100;
+    MILLS.forEach(function (m) {
+      var mine = m.filter(function (i) { return s.b[i] === c; }).length;
+      var theirs = m.filter(function (i) { return s.b[i] === o; }).length;
+      var empty = 3 - mine - theirs;
+      if (mine === 3) v += 30;
+      if (theirs === 3) v -= 30;
+      if (mine === 2 && empty === 1) v += 18;
+      if (theirs === 2 && empty === 1) v -= 22;
+    });
     if (!s.hand[c] && !s.hand[o]) v += (moves(s, c).length - moves(s, o).length) * 4;
     return v;
   }
   function children(s, c) {
-    const out = [];
-    for (const mv of moves(s, c)) {
-      const n = apply(s, c, mv);
-      if (inMill(n.b, mv[1])) for (const r of removable(n, c)) { const k = clone(n); k.b[r] = 0; k.on[3 - c]--; out.push({ mv, rem: r, s: k, mill: true }); }
-      else out.push({ mv, rem: -1, s: n, mill: false });
-    }
-    out.sort((a, b) => b.mill - a.mill);
+    var out = [];
+    moves(s, c).forEach(function (mv) {
+      var n = applyMove(s, c, mv);
+      if (inMill(n.b, mv[1])) {
+        removable(n, c).forEach(function (r) {
+          var k = clone(n); k.b[r] = 0; k.on[3 - c]--;
+          out.push({ mv: mv, rem: r, s: k, mill: true });
+        });
+      } else out.push({ mv: mv, rem: -1, s: n, mill: false });
+    });
+    out.sort(function (a, b) { return (b.mill ? 1 : 0) - (a.mill ? 1 : 0); });
     return out;
   }
   function search(s, c, depth, alpha, beta, root) {
     if (depth === 0 || lost(s, c) || lost(s, 3 - c)) return { v: evaluate(s, c) };
-    let best = { v: -Infinity };
-    const ch = children(s, c);
+    var best = { v: -Infinity }, ch = children(s, c);
     if (!ch.length) return { v: -1e5 };
-    for (const k of ch) {
-      const v = -search(k.s, 3 - c, depth - 1, -beta, -alpha, false).v + (root ? Math.random() * 3 : 0);
-      if (v > best.v) best = { v, k };
+    for (var n = 0; n < ch.length; n++) {
+      var v = -search(ch[n].s, 3 - c, depth - 1, -beta, -alpha, false).v +
+        (root ? Math.random() * 3 : 0);
+      if (v > best.v) best = { v: v, k: ch[n] };
       alpha = Math.max(alpha, v);
       if (alpha >= beta) break;
     }
     return best;
   }
-  function cpuMove() {
-    const depth = [1, 2, 4][opp] - (S.hand[turn] > 6 && opp === 2 ? 1 : 0);
-    const r = search(S, turn, depth, -Infinity, Infinity, true);
-    if (!r.k) return;
-    doMove(r.k.mv, true);
-    if (removing) { pendingRem = r.k.rem; thinking = 0.6; }
+  function bestPlay(s, c, level) {
+    var depth = [1, 2, 4][level] - (s.hand[c] > 6 && level === 2 ? 1 : 0);
+    var r = search(s, c, depth, -Infinity, Infinity, true);
+    return r.k || null;
   }
 
-  // ── PARTITA ─────────────────────────────────────
-  function start() {
-    S = newState(); turn = 1; removing = false; sel = -1; over = false; history = []; anim = null; lastMill = null;
-    const g = store.get('played', 0);
-    humanColor = opp === 3 ? 1 : (g % 2 === 0 ? 1 : 2);
-    thinking = opp !== 3 && humanColor === 2 ? 0.6 : 0;
-    store.set('played', g + 1);
-  }
-  const isCpu = () => opp !== 3 && turn !== humanColor && !over;
+  /* ---------- DOM ---------- */
+  function $(id) { return document.getElementById(id); }
+  var startEl = $('start'), stageEl = $('stage'), hudEl = $('hud');
+  var overlayEl = $('overlay'), resultEl = $('result'), hintEl = $('hint');
+  var hudTurn = $('hud-turn'), hudScore = $('hud-score'), recordEl = $('record');
+  var pointsEl = $('points'), millLine = $('mill-line');
+  var hintBtn = $('btn-hint'), undoBtn = $('btn-undo');
 
-  function doMove(mv, cpu) {
-    history.push({ S: clone(S), turn });
-    const [from, to] = mv;
-    anim = { from: from < 0 ? handSpot(turn) : ptXY(from), to: ptXY(to), t: 0, c: turn, idx: to };
-    S = apply(S, turn, mv);
-    sel = -1;
-    sfx.tone(from < 0 ? 300 : 260, 0.05, 'triangle', 0.1); sfx.noise(0.04, 0.07, 3000);
-    if (inMill(S.b, to)) {
-      removing = true; lastMill = MILLS_OF[to].filter(m => m.every(j => S.b[j] === turn));
-      sfx.tone(660, 0.08, 'triangle', 0.1); setTimeout(() => sfx.tone(880, 0.1, 'triangle', 0.09), 90);
-      return;
+  var ptBtns = [];
+  PTS.forEach(function (p, i) {
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'pt'; btn.dataset.pt = String(i);
+    btn.style.left = (80 + p[0] * 90) / 7 + '%';
+    btn.style.top = (80 + p[1] * 90) / 7 + '%';
+    btn.innerHTML = '<span class="dot"></span>';
+    btn.addEventListener('click', function () { humanPoint(i); });
+    pointsEl.appendChild(btn);
+    ptBtns.push(btn);
+  });
+
+  /* ---------- state ---------- */
+  var mode = 'cpu';                 // cpu | duo | online
+  var opp = clamp(store('opp') === null ? 1 : store('opp'), 0, 3);
+  var level = opp === 3 ? 1 : opp;
+  var sidePref = clamp(store('side') === null ? 0 : store('side'), 0, 2);
+  var humanColor = 1;
+  var playing = false, paused = false, panelOpen = false, counted = false;
+  var room = null, mySeat = 1, hostSeat = 1;
+  var stateSeq = 0, appliedSeq = 0, localLock = false;
+  var againMe = false, againPeer = false;
+  var lastPeerSeen = 0, lastPeerBeat = 0, beatTimer = 0, waitingShown = false, hiddenSince = 0;
+  var timers = [];
+  function after(sec, fn) { timers.push({ t: sec, fn: fn }); }
+  var S = null;   // authoritative game (cpu / duo / online host)
+  var G = null;   // guest snapshot view (online guest)
+  var sel = -1, hintPt = -1, history = [];
+
+  function resetGame() {
+    S = { b: new Array(24).fill(0), hand: [0, 9, 9], on: [0, 0, 0], turn: 1,
+          removing: false, over: false, winner: 0, last: { kind: 'start' } };
+    sel = -1; hintPt = -1; history = [];
+  }
+  function view() { return (mode === 'online' && mySeat !== hostSeat) ? G : S; }
+  function names() {
+    if (mode === 'cpu') { var n = {}; n[humanColor] = 'You'; n[3 - humanColor] = 'Computer'; return n; }
+    if (mode === 'duo') return { 1: 'Player 1', 2: 'Player 2' };
+    var m = {}; m[mySeat] = 'You'; m[3 - mySeat] = 'Rival'; return m;
+  }
+  function colorName(p) { return p === 1 ? 'Light' : 'Dark'; }
+  function myColor() { return mode === 'cpu' ? humanColor : mode === 'online' ? mySeat : 0; }
+  function isYou(p) { return mode !== 'duo' && p === myColor(); }
+  function total(v, p) { return v.on[p] + v.hand[p]; }
+  function canAct() {
+    var v = view();
+    if (!playing || !v || panelOpen || localLock || v.over) return false;
+    if (mode === 'cpu') return v.turn === humanColor;
+    if (mode === 'online') return v.turn === mySeat;
+    return true;
+  }
+  function targetsFor(v) {
+    if (!canAct() || v.removing) return [];
+    var ph = phaseOf(v, v.turn);
+    if (ph === 'place') return PTS.map(function (_, i) { return i; })
+      .filter(function (i) { return !v.b[i]; });
+    if (sel < 0) return [];
+    var t = ph === 'fly' ? PTS.map(function (_, i) { return i; }) : ADJ[sel];
+    return t.filter(function (j) { return !v.b[j]; });
+  }
+
+  /* ---------- move flow (authoritative side) ---------- */
+  function legalMove(v, p, from, to) {
+    if (!v || v.over || v.removing || v.turn !== p) return false;
+    if (to < 0 || to > 23 || v.b[to]) return false;
+    var ph = phaseOf(v, p);
+    if (ph === 'place') return from === -1;
+    if (from < 0 || from > 23 || v.b[from] !== p) return false;
+    return ph === 'fly' || ADJ[from].indexOf(to) >= 0;
+  }
+  function doMove(p, from, to) {
+    if (!legalMove(S, p, from, to)) return false;
+    history.push(snapshotLocal());
+    var n = applyMove(S, p, [from, to]);
+    S.b = n.b; S.hand = n.hand; S.on = n.on;
+    sel = -1; hintPt = -1; hintEl.textContent = '';
+    var lines = millLines(S.b, to, p);
+    S.last = { kind: 'move', mover: p, from: from, to: to, rem: -1,
+               mill: lines.length ? lines[0] : null };
+    if (from < 0) sPlace(); else sMove();
+    if (lines.length) {
+      S.removing = true;
+      sMill();
+      broadcast(); render(); saveContinue();
+      advance();
+      return true;
     }
     endTurn();
+    return true;
   }
-  function doRemove(i) {
-    const p = ptXY(i);
-    S.b[i] = 0; S.on[3 - turn]--;
-    PP.burst(p.x, p.y, ['#e8b04a', '#fff', '#a0522d'], 22, 220, 3, 0.7, 200);
-    sfx.tone(180, 0.15, 'sawtooth', 0.07, 100);
-    removing = false; lastMill = null;
+  function doRemove(p, at) {
+    if (!S || S.over || !S.removing || S.turn !== p) return false;
+    if (removable(S, p).indexOf(at) < 0) return false;
+    S.b[at] = 0; S.on[3 - p]--;
+    S.removing = false;
+    S.last.rem = at;
+    sRemove();
     endTurn();
+    return true;
   }
   function endTurn() {
-    turn = 3 - turn;
-    if (lost(S, turn)) return finish(3 - turn);
-    if (isCpu()) thinking = 0.55;
+    S.turn = 3 - S.turn;
+    if (lost(S, S.turn)) {
+      S.over = true; S.winner = 3 - S.turn;
+      finishGame();
+    }
+    broadcast(); render();
+    if (S.over) after(reduced ? 0.3 : 1.1, gameOverPanel);
+    else { saveContinue(); advance(); }
   }
-  function finish(w) {
-    over = true;
-    const humanWon = opp === 3 || w === humanColor;
-    const st = store.get('stats', { w: 0, l: 0 });
-    if (opp !== 3) { if (humanWon) st.w++; else st.l++; store.set('stats', st); }
-    if (humanWon) sfx.win(); else sfx.lose();
-    PP.game.overDelay = 1300;
-    const name = w === 1 ? 'Light' : 'Dark';
-    PP.result({
-      title: opp === 3 ? `${name} wins!` : humanWon ? 'You win!' : 'The computer wins',
-      score: S.on[w], label: 'pieces left on the board', record: false,
-      text: S.on[3 - w] < 3 ? 'Reduced to two pieces.' : 'No legal moves left.',
-      stats: opp === 3 ? [] : [{ label: 'Wins', value: st.w }, { label: 'Losses', value: st.l }],
+  function advance() {
+    if (!playing || !S || S.over) return;
+    if (mode !== 'cpu' || S.turn === humanColor) return;
+    after(reduced ? 0.25 : 0.65, function () {
+      if (!playing || mode !== 'cpu' || !S || S.over || S.turn === humanColor) return;
+      if (S.removing) {           // safety net, normally resolved below
+        var rm = removable(S, S.turn);
+        if (rm.length) doRemove(S.turn, rm[0]);
+        return;
+      }
+      var k = bestPlay(S, S.turn, level);
+      if (!k) return;
+      var rem = k.rem;
+      doMove(S.turn, k.mv[0], k.mv[1]);
+      if (S && S.removing) {
+        after(reduced ? 0.25 : 0.6, function () {
+          if (playing && mode === 'cpu' && S && S.removing && S.turn !== humanColor) {
+            var ok = removable(S, S.turn);
+            doRemove(S.turn, ok.indexOf(rem) >= 0 ? rem : ok[0]);
+          }
+        });
+      }
     });
   }
+  function finishGame() {
+    store('save', null); syncContinue();
+    if (mode === 'cpu' && !counted) {
+      counted = true;
+      var st = store('stats') || { w: 0, l: 0 };
+      if (S.winner === humanColor) st.w++; else st.l++;
+      store('stats', st); updateRecord();
+    }
+    if (mode === 'duo' || isYou(S.winner)) sWin(); else sLose();
+  }
+  function snapshotLocal() {
+    return { b: S.b.slice(), hand: S.hand.slice(), on: S.on.slice(), turn: S.turn,
+             removing: S.removing, last: JSON.parse(JSON.stringify(S.last)) };
+  }
+  function saveContinue() {
+    if (mode === 'online' || !S || S.over) return;
+    store('save', { mode: mode, level: level, humanColor: humanColor,
+                    b: S.b, hand: S.hand, on: S.on, turn: S.turn,
+                    removing: S.removing, last: S.last });
+    syncContinue();
+  }
   function undo() {
-    if (over || !history.length || isCpu()) return;
-    const back = opp === 3 ? 1 : 2;
-    for (let k = 0; k < back && history.length; k++) { const h = history.pop(); S = h.S; turn = h.turn; }
-    removing = false; sel = -1; anim = null; lastMill = null;
-    if (isCpu()) thinking = 0.5;
+    if (mode === 'online' || !playing || panelOpen || !history.length) return;
+    if (mode === 'cpu' && S.turn !== humanColor && !S.removing) return;
+    var steps = mode === 'duo' ? 1 : (S.removing ? 1 : 2);
+    var h = null;
+    for (var i = 0; i < steps && history.length; i++) h = history.pop();
+    if (!h) return;
+    S.b = h.b; S.hand = h.hand; S.on = h.on; S.turn = h.turn;
+    S.removing = h.removing; S.last = h.last; S.over = false; S.winner = 0;
+    sel = -1; hintPt = -1; hintEl.textContent = '';
+    resultEl.textContent = 'Undone. ' + (isYou(S.turn) ? 'Your turn.' : names()[S.turn] + ' to move.');
+    sClick(); saveContinue(); render();
   }
 
-  // ── GEOMETRIA ───────────────────────────────────
-  function layout() {
-    const W = PP.W, H = PP.H, top = 58, side = W / H > 1.3;
-    const size = side ? Math.min(W - 280, H - top - 16, 720) : Math.min(W - 24, H - top - 170, 720);
-    const x0 = (W - size) / 2, y0 = side ? top + (H - top - 16 - size) / 2 : top + 50 + Math.max(0, (H - top - 170 - size) / 2);
-    geo = { W, H, size, x0, y0, side, pad: size * 0.08, step: (size - size * 0.16) / 6 };
+  /* ---------- texts ---------- */
+  function phaseText(v) {
+    var ph = phaseOf(v, v.turn);
+    if (v.removing) return 'Mill! Remove a ' + colorName(3 - v.turn).toLowerCase() + ' piece';
+    if (ph === 'place') return 'Place a piece (' + v.hand[v.turn] + ' in hand)';
+    if (ph === 'fly') return sel >= 0 ? 'Fly to any empty point' : 'Fly a piece anywhere';
+    return sel >= 0 ? 'Choose where to move' : 'Move a piece';
   }
-  const ptXY = i => ({ x: geo.x0 + geo.pad + PTS[i][0] * geo.step, y: geo.y0 + geo.pad + PTS[i][1] * geo.step });
-  function handSpot(c) {
-    const { side, x0, y0, size, W } = geo;
-    if (side) return { x: c === 1 ? x0 / 2 : x0 + size + (W - x0 - size) / 2, y: y0 + size * 0.3 };
-    return { x: W / 2, y: c === 1 ? y0 + size + 50 : y0 - 34 };
-  }
-
-  const COL = { 1: '#efe3c8', 2: '#3a2a20' };
-  function piece(ctx, x, y, r, c, glow) {
-    if (glow) A.glow(ctx, x, y, r * 1.8, glow, 0.6);
-    A.shadow(ctx, x + r * 0.1, y + r * 0.35, r * 1.05, r * 0.7, 0.45);
-    A.disc(ctx, x, y, r, COL[c], { depth: r * 0.22 });
-    // incisione centrale
-    ctx.strokeStyle = c === 1 ? 'rgba(120,90,50,.45)' : 'rgba(255,230,190,.2)'; ctx.lineWidth = Math.max(1, r * 0.08);
-    ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, Math.PI * 2); ctx.stroke();
-  }
-
-  function draw(ctx, W, H) {
-    layout();
-    A.fillTex(ctx, 'stone', { color: '#4a3b2e', seed: 4 }, 0, 0, W, H);
-    A.vignette(ctx, W, H, 0.65);
-    const { x0, y0, size, pad, step } = geo;
-    A.drop(ctx, 34, 16, 0.55, () => { ctx.fillStyle = '#7a4b25'; ctx.beginPath(); ctx.roundRect(x0, y0, size, size, size * 0.04); ctx.fill(); });
-    ctx.save(); ctx.beginPath(); ctx.roundRect(x0, y0, size, size, size * 0.04); ctx.clip();
-    A.fillTex(ctx, 'wood', { color: '#a86b35', dark: '#6e3f1a', rings: 14, seed: 12, warp: 0.8 }, x0, y0, size, size);
-    const lg = ctx.createRadialGradient(x0 + size * 0.35, y0 + size * 0.3, 0, x0 + size / 2, y0 + size / 2, size * 0.8);
-    lg.addColorStop(0, 'rgba(255,230,190,.2)'); lg.addColorStop(1, 'rgba(0,0,0,.25)');
-    ctx.fillStyle = lg; ctx.fillRect(x0, y0, size, size);
-    ctx.restore();
-    // linee intarsiate (scure con filo chiaro)
-    const lines = c => {
-      ctx.beginPath();
-      for (let r = 0; r < 3; r++) { const a = pad + r * step, w = (6 - 2 * r) * step; ctx.rect(x0 + a, y0 + a, w, w); }
-      for (const [ax, ay, bx, by] of [[3, 0, 3, 2], [3, 4, 3, 6], [0, 3, 2, 3], [4, 3, 6, 3]]) { ctx.moveTo(x0 + pad + ax * step, y0 + pad + ay * step); ctx.lineTo(x0 + pad + bx * step, y0 + pad + by * step); }
-      ctx.strokeStyle = c; ctx.stroke();
-    };
-    ctx.lineWidth = Math.max(4, size * 0.014); lines('rgba(30,14,4,.75)');
-    ctx.save(); ctx.translate(0, 1); ctx.lineWidth = Math.max(1, size * 0.003); lines('rgba(255,220,170,.25)'); ctx.restore();
-    // punti
-    for (let i = 0; i < 24; i++) { const p = ptXY(i); ctx.fillStyle = 'rgba(30,14,4,.85)'; ctx.beginPath(); ctx.arc(p.x, p.y, size * 0.017, 0, Math.PI * 2); ctx.fill(); }
-    if (!S) return;
-    const r = Math.min(step * 0.36, 30);
-    // mosse possibili
-    const hint = !over && !isCpu() && PP.state === 'playing';
-    if (hint && !removing) {
-      const ph = phase(S, turn);
-      const targets = ph === 'place' ? null : sel >= 0 ? (ph === 'fly' ? [...Array(24).keys()] : ADJ[sel]).filter(j => !S.b[j]) : [];
-      if (targets) for (const j of targets) { const p = ptXY(j); ctx.fillStyle = 'rgba(255,220,120,.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, r * 0.35, 0, Math.PI * 2); ctx.fill(); }
+  function lastText(v) {
+    var n = names(), last = v.last || { kind: 'start' };
+    if (v.over) {
+      var w = v.winner;
+      return MARKS[w] + ' ' + (mode === 'duo' ? n[w] + ' wins' : isYou(w) ? 'You win' : n[w] + ' wins') +
+        '! ' + (total(v, 3 - w) < 3 ? colorName(3 - w) + ' is down to two pieces.'
+                                     : colorName(3 - w) + ' has no legal moves.');
     }
-    if (lastMill) for (const m of lastMill) { const a = ptXY(m[0]), b = ptXY(m[2]); ctx.save(); ctx.strokeStyle = 'rgba(255,210,90,.75)'; ctx.lineWidth = r * 0.5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.restore(); }
-    const rem = removing && hint ? removable(S, turn) : [];
-    for (let i = 0; i < 24; i++) {
-      if (!S.b[i] || (anim && anim.idx === i && anim.t < 1)) continue;
-      const p = ptXY(i);
-      const glow = i === sel ? '#ffd166' : rem.includes(i) && Math.sin(PP.time * 7) > -0.2 ? '#ff5a4a' : null;
-      piece(ctx, p.x, p.y - (i === sel ? 4 : 0), r, S.b[i], glow);
-    }
-    if (anim) { const t = easeInOut(clamp(anim.t, 0, 1)); piece(ctx, lerp(anim.from.x, anim.to.x, t), lerp(anim.from.y, anim.to.y, t) - Math.sin(t * Math.PI) * r, r, anim.c); }
-    // pedine in mano
-    for (const c of [1, 2]) {
-      const h = handSpot(c), n = S.hand[c];
-      for (let k = 0; k < n; k++) {
-        if (geo.side) piece(ctx, h.x + ((k % 3) - 1) * r * 1.15, h.y + Math.floor(k / 3) * r * 1.15, r * 0.5, c);
-        else piece(ctx, h.x + (k - (n - 1) / 2) * r * 0.95, h.y, r * 0.42, c);
-      }
-    }
-    PP.drawFx();
-    // intestazione
-    piece(ctx, 26, 30, 11, turn);
-    let what;
-    if (over) what = 'Game over';
-    else if (isCpu()) what = 'Computer is thinking…';
-    else if (removing) what = 'Mill! Remove a piece';
-    else { const ph = phase(S, turn); what = ph === 'place' ? 'Place a piece' : ph === 'fly' ? 'Fly a piece anywhere' : sel >= 0 ? 'Choose where to move' : 'Move a piece'; }
-    const who = opp === 3 ? `${turn === 1 ? 'Light' : 'Dark'}: ` : '';
-    PP.text(who + what, 46, 24, 16, '#fff', 'left', 800);
-    PP.text(`Light ${S.on[1] + S.hand[1]} · Dark ${S.on[2] + S.hand[2]}${opp !== 3 ? ` · you are ${humanColor === 1 ? 'light' : 'dark'}` : ''}`, 46, 43, 11.5, 'rgba(255,255,255,.7)', 'left', 650);
-    btns.undo = A.button(ctx, geo.side ? W - 120 : W / 2 - 50, geo.side ? H - 56 : H - 50, 100, 38, 'Undo', { disabled: !history.length || over || isCpu() });
-    A.grain(ctx, W, H, 0.04);
+    if (last.kind === 'start')
+      return MARKS[v.turn] + ' ' + (isYou(v.turn) ? 'Your turn' : n[v.turn] + ' to move') +
+        ' — ' + phaseText(v).toLowerCase() + '.';
+    var who = isYou(last.mover) ? 'You' : n[last.mover];
+    if (v.removing && last.mover === v.turn)
+      return 'Mill! ' + who + (isYou(last.mover) ? ' remove' : ' removes') +
+        ' a ' + colorName(3 - v.turn).toLowerCase() + ' piece.';
+    var msg = '';
+    if (last.rem >= 0) msg = who + (isYou(last.mover) ? ' take' : ' takes') +
+      ' the piece at ' + ptName(last.rem).toLowerCase() + '. ';
+    return msg + MARKS[v.turn] + ' ' +
+      (isYou(v.turn) ? 'Your turn — ' + phaseText(v).toLowerCase() + '.'
+                     : n[v.turn] + ' to move.');
+  }
+  function hintText() {
+    var v = view();
+    if (!v || v.over) return '';
+    if (mode === 'cpu' && v.turn !== humanColor) return 'The computer is thinking…';
+    if (mode === 'online' && v.turn !== mySeat) return 'Waiting for your rival…';
+    if (v.removing) return 'Tap a glowing ' + colorName(3 - v.turn).toLowerCase() +
+      ' piece. Pieces in a mill are protected.';
+    var ph = phaseOf(v, v.turn);
+    if (ph === 'place') return 'Tap an empty point. Three in a row makes a mill.';
+    if (ph === 'fly') return 'Down to three pieces: you may fly to any empty point.';
+    return sel >= 0 ? 'Tap a glowing point to move there, or another piece.'
+                    : 'Tap one of your pieces, then a glowing point.';
   }
 
-  // ── INPUT ───────────────────────────────────────
-  function ptAt(p) {
-    let best = -1, bd = geo.step * 0.45;
-    for (let i = 0; i < 24; i++) { const q = ptXY(i), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = i; } }
-    return best;
+  /* ---------- render ---------- */
+  function render() {
+    var v = view(); if (!v) return;
+    var n = names();
+    hudTurn.textContent = v.over ? 'Game over'
+      : MARKS[v.turn] + ' ' + (isYou(v.turn) ? 'Your turn' : n[v.turn] + ' to move');
+    hudScore.textContent = MARKS[1] + ' ' + n[1] + ' ' + total(v, 1) +
+      ' · ' + MARKS[2] + ' ' + n[2] + ' ' + total(v, 2) +
+      (mode === 'cpu' ? ' · you are ' + colorName(humanColor).toLowerCase() : '');
+    if (!panelOpen) resultEl.textContent = lastText(v);
+    if (hintPt < 0) hintEl.textContent = hintText();
+    var targets = targetsFor(v);
+    var rem = canAct() && v.removing ? removable(v, v.turn) : [];
+    var last = v.last || {};
+    ptBtns.forEach(function (btn, i) {
+      var c = v.b[i];
+      btn.className = 'pt' + (c ? ' p' + c : '') +
+        (i === sel ? ' sel' : '') +
+        (targets.indexOf(i) >= 0 ? ' target' : '') +
+        (rem.indexOf(i) >= 0 ? ' removable' : '') +
+        (last.kind === 'move' && last.to === i && !v.over ? ' lastmove' : '') +
+        (i === hintPt ? ' hinted' : '');
+      btn.innerHTML = c ? '<span class="piece"></span>' : '<span class="dot"></span>';
+      btn.setAttribute('aria-label', ptName(i) + ', ' +
+        (c ? colorName(c).toLowerCase() + ' piece' : 'empty') +
+        (rem.indexOf(i) >= 0 ? ', can be removed' : '') +
+        (targets.indexOf(i) >= 0 ? ', can move here' : ''));
+      btn.setAttribute('aria-pressed', String(i === sel));
+    });
+    if (last.kind === 'move' && last.mill) {
+      var a = PTS[last.mill[0]], b = PTS[last.mill[2]];
+      millLine.setAttribute('x1', 80 + a[0] * 90); millLine.setAttribute('y1', 80 + a[1] * 90);
+      millLine.setAttribute('x2', 80 + b[0] * 90); millLine.setAttribute('y2', 80 + b[1] * 90);
+      millLine.classList.remove('hidden');
+    } else millLine.classList.add('hidden');
+    [1, 2].forEach(function (p) {
+      var el = $('hand-' + p), html = '<span class="hand-label">' + MARKS[p] + ' ' +
+        colorName(p) + '</span>';
+      for (var i = 0; i < v.hand[p]; i++) html += '<span class="mini p' + p + '"></span>';
+      if (!v.hand[p]) html += '<span class="hand-label">' + v.on[p] + ' on board</span>';
+      el.innerHTML = html;
+    });
+    hintBtn.disabled = !canAct();
+    undoBtn.disabled = mode === 'online' || !history.length || v.over ||
+      (mode === 'cpu' && v.turn !== humanColor && !v.removing);
   }
-  function pointerDown(p) {
-    if (!S) return;
-    if (A.hit(p, btns.undo)) return undo();
-    if (over || isCpu() || (anim && anim.t < 1)) return;
-    const i = ptAt(p); if (i < 0) return;
-    if (removing) {
-      if (removable(S, turn).includes(i)) doRemove(i);
-      else { PP.floatText(S.b[i] === 3 - turn ? 'That piece is protected by a mill' : 'Pick an opponent piece', p.x, p.y - 20, '#ffd0c0', 14); sfx.tone(160, 0.06, 'square', 0.04); }
+
+  /* ---------- human input ---------- */
+  function explain(i) {
+    var v = view();
+    if (!v || v.over) return 'The game is over.';
+    if (mode === 'cpu' && v.turn !== humanColor) return 'The computer is thinking…';
+    if (mode === 'online' && v.turn !== mySeat) return 'It is your rival\u2019s turn.';
+    if (v.removing) {
+      if (v.b[i] === 3 - v.turn) return 'That piece is protected by a mill.';
+      return 'Pick a glowing ' + colorName(3 - v.turn).toLowerCase() + ' piece to remove.';
+    }
+    var ph = phaseOf(v, v.turn);
+    if (ph === 'place') return 'That point is taken — place on an empty point.';
+    if (v.b[i] === 3 - v.turn) return 'That is a ' + colorName(3 - v.turn).toLowerCase() +
+      ' piece — select one of yours.';
+    if (!v.b[i]) {
+      if (sel < 0) return 'Select one of your pieces first.';
+      return 'Pieces slide along the lines to a neighbouring empty point.';
+    }
+    return 'You cannot move there now.';
+  }
+  function humanPoint(i) {
+    var v = view(); if (!v || !playing || panelOpen) return;
+    if (!canAct()) { resultEl.textContent = explain(i); sBad(); return; }
+    if (v.removing) {
+      if (removable(v, v.turn).indexOf(i) >= 0) sendRemove(i);
+      else { resultEl.textContent = explain(i); sBad(); }
       return;
     }
-    const ph = phase(S, turn);
-    if (ph === 'place') { if (!S.b[i]) doMove([-1, i]); return; }
-    if (S.b[i] === turn) { sel = sel === i ? -1 : i; sfx.tone(520, 0.03, 'sine', 0.06); return; }
-    if (sel >= 0 && !S.b[i] && (ph === 'fly' || ADJ[sel].includes(i))) return doMove([sel, i]);
-    sfx.tone(160, 0.05, 'square', 0.04);
+    var ph = phaseOf(v, v.turn);
+    if (ph === 'place') {
+      if (!v.b[i]) sendMove(-1, i);
+      else { resultEl.textContent = explain(i); sBad(); }
+      return;
+    }
+    if (v.b[i] === v.turn) {
+      sel = sel === i ? -1 : i;
+      hintPt = -1; sSelect(); render();
+      return;
+    }
+    if (sel >= 0 && legalMove(v, v.turn, sel, i)) { sendMove(sel, i); return; }
+    resultEl.textContent = explain(i); sBad();
   }
-  function update(dt) {
-    if (anim) anim.t += dt * 4;
-    if (S && isCpu()) {
-      thinking -= dt;
-      if (thinking <= 0) { thinking = 99; if (removing) { const rm = removable(S, turn); doRemove(rm.includes(pendingRem) ? pendingRem : rm[0]); } else cpuMove(); }
+  function sendMove(from, to) {
+    if (mode === 'online' && mySeat !== hostSeat) {
+      localLock = true; sel = -1; render();
+      var m = { k: 'move', from: from, to: to };
+      if (!room.sendDirect(m, { reliable: true })) room.send('move', m);
+      return;
+    }
+    doMove(view().turn, from, to);
+  }
+  function sendRemove(at) {
+    if (mode === 'online' && mySeat !== hostSeat) {
+      localLock = true; render();
+      var m = { k: 'remove', at: at };
+      if (!room.sendDirect(m, { reliable: true })) room.send('remove', m);
+      return;
+    }
+    doRemove(view().turn, at);
+  }
+  function showHint() {
+    var v = view();
+    if (!canAct()) { resultEl.textContent = explain(0); sBad(); return; }
+    if (v.removing) {
+      var rm = removable(v, v.turn);
+      hintPt = rm[0];
+      hintEl.textContent = '★ Take the piece at ' + ptName(rm[0]).toLowerCase() + '.';
+      sClick(); render();
+      hintEl.textContent = '★ Take the piece at ' + ptName(rm[0]).toLowerCase() + '.';
+      return;
+    }
+    var k = bestPlay(v, v.turn, 2);
+    if (!k) return;
+    hintPt = k.mv[1];
+    if (k.mv[0] >= 0) sel = k.mv[0];
+    var why = k.mill ? 'makes a mill and takes a piece'
+      : phaseOf(v, v.turn) === 'place' ? 'the strongest placement by search'
+      : 'the strongest move by search';
+    var text = '★ ' + (k.mv[0] < 0 ? 'Place at ' : 'Move to ') +
+      ptName(k.mv[1]).toLowerCase() + ': ' + why + '.';
+    sClick(); render();
+    hintEl.textContent = text;
+  }
+  hintBtn.addEventListener('click', function (e) { e.currentTarget.blur(); showHint(); });
+  undoBtn.addEventListener('click', function (e) { e.currentTarget.blur(); undo(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+      if (panelOpen && paused) { hidePanel(); e.preventDefault(); return; }
+      if (playing && !panelOpen) { pauseGame(); e.preventDefault(); }
+      return;
+    }
+    if (e.key === 'm' || e.key === 'M') { toggleSound(); return; }
+    if (!playing || panelOpen) return;
+    if (e.key === 'h' || e.key === 'H') { showHint(); return; }
+    if (e.key === 'z' || e.key === 'Z') { undo(); return; }
+    if (/^Arrow/.test(e.key)) {
+      var cur = ptBtns.indexOf(document.activeElement);
+      if (cur < 0) { ptBtns[0].focus(); e.preventDefault(); return; }
+      var dx = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      var dy = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+      var best = -1, bd = 1e9;
+      PTS.forEach(function (p, i) {
+        if (i === cur) return;
+        var vx = p[0] - PTS[cur][0], vy = p[1] - PTS[cur][1];
+        if (vx * dx + vy * dy <= 0) return;
+        var d = Math.abs(vx) + Math.abs(vy) + Math.abs(vx * dy - vy * dx) * 2;
+        if (d < bd) { bd = d; best = i; }
+      });
+      if (best >= 0) ptBtns[best].focus();
+      e.preventDefault();
+    }
+  });
+
+  /* ---------- panels ---------- */
+  var primaryFn = null, secondaryFn = null;
+  function showPanel(eyebrow, title, text, primary, pf, secondary, sf) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var p = $('ov-primary'), s = $('ov-secondary');
+    p.textContent = primary; s.textContent = secondary;
+    primaryFn = pf; secondaryFn = sf;
+    overlayEl.classList.remove('hidden'); panelOpen = true;
+    p.focus();
+  }
+  function hidePanel() { overlayEl.classList.add('hidden'); panelOpen = false; paused = false; }
+  $('ov-primary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (primaryFn) primaryFn(); });
+  $('ov-secondary').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); if (secondaryFn) secondaryFn(); });
+
+  function gameOverPanel() {
+    var v = view();
+    if (!v || !v.over || panelOpen) return;
+    var n = names();
+    var lines = MARKS[1] + ' ' + n[1] + ': ' + total(v, 1) + ' pieces\n' +
+                MARKS[2] + ' ' + n[2] + ': ' + total(v, 2) + ' pieces\n' +
+                (total(v, 3 - v.winner) < 3 ? 'Reduced to two pieces.' : 'No legal moves left.');
+    if (mode === 'cpu') {
+      var st = store('stats') || { w: 0, l: 0 };
+      lines += '\nWins ' + st.w + ' · Losses ' + st.l;
+    }
+    if (mode === 'online') lines += '\nPlay again if your rival agrees too — you swap colours.';
+    var title = mode === 'duo' ? n[v.winner] + ' wins!'
+      : isYou(v.winner) ? 'You win!' : n[v.winner] + ' wins';
+    showPanel('Game over', title, lines,
+      'Play again', function () {
+        hidePanel();
+        if (mode === 'online') requestRematch();
+        else startLocal(mode);
+      },
+      'Main menu', openMenu);
+  }
+
+  /* ---------- online: host arbitrates moves (turn-based) ---------- */
+  function snapshot() {
+    return {
+      seq: ++stateSeq, hostSeat: hostSeat,
+      b: S.b, hand: S.hand, on: S.on, turn: S.turn,
+      removing: S.removing, last: S.last, over: S.over, winner: S.winner
+    };
+  }
+  function broadcast() { if (room) room.replaceState(snapshot()); }
+  function hostReceive(m) {
+    if (!room || !room.isHost || !S) return;
+    var guestSeat = 3 - hostSeat;
+    if (m.k === 'move') {
+      if (S.turn === guestSeat) doMove(guestSeat, m.from, m.to);
+    } else if (m.k === 'remove') {
+      if (S.turn === guestSeat) doRemove(guestSeat, m.at);
+    } else if (m.k === 'again') { againPeer = true; checkRematch(); }
+  }
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= appliedSeq) return;
+    if (room && room.isHost) { appliedSeq = snap.seq; return; }
+    var wasOver = G && G.over;
+    var prevLast = G && G.last;
+    appliedSeq = snap.seq; G = snap; localLock = false;
+    hostSeat = snap.hostSeat; mySeat = 3 - hostSeat;
+    if (snap.last && snap.last.kind === 'move' &&
+        (!prevLast || prevLast.to !== snap.last.to || prevLast.rem !== snap.last.rem ||
+         prevLast.mover !== snap.last.mover)) {
+      if (snap.last.rem >= 0) sRemove();
+      else if (snap.removing) sMill();
+      else if (snap.last.from < 0) sPlace(); else sMove();
+    }
+    if (!snap.over && panelOpen) hidePanel();
+    if (!snap.over) { againMe = false; againPeer = false; }
+    render();
+    if (snap.over && !wasOver) {
+      if (isYou(snap.winner)) sWin(); else sLose();
+      after(reduced ? 0.3 : 1.1, gameOverPanel);
     }
   }
-
-  function demo(n) {
-    start(); humanColor = 1; thinking = 99;
-    const seq = { 1: [0, 9, 2, 17, 4, 21, 23, 13], 2: [0, 9, 2, 17, 4, 21, 23, 13, 6, 15, 18, 10, 20, 11, 8, 3, 12, 22], 3: [0, 9, 2, 17] }[n] || [];
-    for (const i of seq) { if (S.b[i]) continue; S = apply(S, turn, [-1, i]); turn = 3 - turn; }
-    if (n === 3) { S = apply(S, 1, [-1, 1]); removing = true; lastMill = [[0, 1, 2]]; }
-    turn = 1; anim = null;
+  function requestRematch() {
+    againMe = true;
+    if (room) { if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' }); }
+    showPanel('Game over', 'Rematch?', 'Waiting for your rival to accept the rematch…',
+      'Waiting…', function () {}, 'Leave game', openMenu);
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !againMe || !againPeer) return;
+    againMe = false; againPeer = false;
+    hidePanel(); counted = false; timers = [];
+    hostSeat = 3 - hostSeat;
+    mySeat = hostSeat;
+    resetGame();
+    broadcast(); render();
+  }
+  function startOnline(r) {
+    room = r; mode = 'online'; hostSeat = 1;
+    mySeat = r.isHost ? 1 : 2;
+    playing = true; paused = false; counted = false;
+    localLock = false; againMe = false; againPeer = false; timers = [];
+    stateSeq = 0; appliedSeq = 0; G = null; waitingShown = false;
+    lastPeerSeen = performance.now(); lastPeerBeat = 0; beatTimer = 0;
+    store('played', (store('played') || 0) + 1);
+    startEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
+    if (r.isHost) {
+      resetGame();
+      broadcast(); render();
+    } else {
+      resultEl.textContent = 'Setting up the board…';
+    }
+    r.on('state', function (s) { lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    function onMsg(m) {
+      if (!m || m.mine) return;
+      lastPeerSeen = performance.now();
+      var d = m.d || m;
+      if (!d.k && m.type) d = { k: m.type, from: d.from, to: d.to, at: d.at };
+      hostReceive(d);
+    }
+    r.on('event', onMsg);
+    r.on('direct-message', onMsg);
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== lastPeerBeat) {
+          lastPeerBeat = all[uid].t; lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (!playing || mode !== 'online') return;
+    showPanel('Online', 'Game over', text, 'Main menu', openMenu, 'Main menu', openMenu);
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
   }
 
-  function icon(c, S0) {
-    const S = S0;
-    A.fillTex(c, 'wood', { color: '#a86b35', dark: '#6e3f1a', rings: 8, seed: 12 }, 0, 0, S, S);
-    A.vignette(c, S, S, 0.5);
-    const pad = S * 0.12, st = (S - pad * 2) / 6;
-    c.strokeStyle = 'rgba(30,14,4,.8)'; c.lineWidth = S * 0.022;
-    c.beginPath();
-    for (let r = 0; r < 3; r++) c.rect(pad + r * st, pad + r * st, (6 - 2 * r) * st, (6 - 2 * r) * st);
-    c.moveTo(S / 2, pad); c.lineTo(S / 2, pad + 2 * st); c.moveTo(S / 2, S - pad); c.lineTo(S / 2, S - pad - 2 * st);
-    c.moveTo(pad, S / 2); c.lineTo(pad + 2 * st, S / 2); c.moveTo(S - pad, S / 2); c.lineTo(S - pad - 2 * st, S / 2);
-    c.stroke();
-    for (const [x, y, col] of [[0, 0, 1], [3, 0, 1], [6, 0, 1], [1, 1, 2], [5, 3, 2], [3, 4, 2], [0, 6, 1]]) piece(c, pad + x * st, pad + y * st, st * 0.42, col, null);
-    c.strokeStyle = 'rgba(255,210,90,.8)'; c.lineWidth = st * 0.25; c.lineCap = 'round'; c.beginPath(); c.moveTo(pad, pad); c.lineTo(S - pad, pad); c.stroke();
-    for (const x of [0, 3, 6]) piece(c, pad + x * st, pad, st * 0.42, 1, null);
+  /* ---------- screens ---------- */
+  function showStage() {
+    startEl.classList.add('hidden');
+    stageEl.classList.remove('hidden'); hudEl.classList.remove('hidden');
+    hidePanel();
   }
-
-  PP.run({
-    id: GAME_ID,
-    title: 'Mill',
-    intro: 'Place your nine pieces, then move them along the lines.\nEvery row of three — a mill — lets you remove an opponent piece. Leave them with two and you win.',
-    stats: () => { const st = store.get('stats', { w: 0, l: 0 }); return [{ label: 'Wins', value: st.w, hi: true }, { label: 'Losses', value: st.l }]; },
-    choices: () => [{ label: 'Opponent', style: 'cards', value: opp, options: OPP, onChange: i => { opp = i; store.set('opp', i); } }],
-    pauseText: () => `Light ${S.on[1] + S.hand[1]} pieces · Dark ${S.on[2] + S.hand[2]} pieces`,
-    init() { opp = store.get('opp', 1); },
-    start, update, draw, pointerDown, demo, icon,
+  function startLocal(m) {
+    leaveOnline();
+    mode = m; playing = true; paused = false; counted = false; timers = [];
+    hostSeat = 1; mySeat = 1;
+    var played = store('played') || 0;
+    if (m === 'cpu') {
+      humanColor = sidePref === 0 ? (played % 2 === 0 ? 1 : 2) : sidePref;
+      opp = level;
+    } else { humanColor = 1; opp = 3; }
+    store('opp', opp);
+    store('played', played + 1);
+    showStage();
+    resetGame();
+    saveContinue();
+    render(); advance();
+  }
+  function continueGame() {
+    var sv = store('save');
+    if (!sv || !sv.b) return;
+    leaveOnline();
+    mode = sv.mode === 'duo' ? 'duo' : 'cpu';
+    level = clamp(sv.level || 0, 0, 2);
+    humanColor = sv.humanColor === 2 ? 2 : 1;
+    playing = true; paused = false; counted = false; timers = [];
+    hostSeat = 1; mySeat = 1;
+    showStage();
+    S = { b: sv.b.slice(), hand: sv.hand.slice(), on: sv.on.slice(),
+          turn: sv.turn === 2 ? 2 : 1, removing: !!sv.removing,
+          over: false, winner: 0, last: sv.last || { kind: 'start' } };
+    sel = -1; hintPt = -1; history = [];
+    syncSegs();
+    render(); advance();
+  }
+  function openMenu() {
+    leaveOnline();
+    playing = false; paused = false; timers = [];
+    hidePanel();
+    stageEl.classList.add('hidden'); hudEl.classList.add('hidden');
+    startEl.classList.remove('hidden');
+    updateRecord(); syncContinue();
+  }
+  function pauseGame() {
+    if (!playing || panelOpen) return;
+    var v = view(); if (!v || v.over) return;
+    if (mode === 'online') {
+      showPanel('Paused', 'Mill', 'Online games keep going — the board can still play.',
+        'Resume', hidePanel, 'Leave game', openMenu);
+    } else {
+      paused = true;
+      showPanel('Paused', 'Mill', hudScore.textContent + '.',
+        'Resume', hidePanel, 'Main menu', openMenu);
+    }
+  }
+  function updateRecord() {
+    var st = store('stats') || { w: 0, l: 0 };
+    var played = store('played') || 0;
+    recordEl.textContent = played
+      ? 'Wins ' + st.w + ' · Losses ' + st.l + ' · games started: ' + played : '';
+  }
+  function syncContinue() {
+    var sv = store('save');
+    var btn = $('btn-continue');
+    if (sv && sv.b) {
+      btn.classList.remove('hidden');
+      btn.textContent = 'Continue ' + (sv.mode === 'duo' ? '2-player' : LEVELS[clamp(sv.level || 0, 0, 2)]) +
+        ' game · ' + (sv.on[1] + sv.hand[1]) + ' – ' + (sv.on[2] + sv.hand[2]);
+    } else btn.classList.add('hidden');
+  }
+  function segGroup(selector, attr, current, apply) {
+    document.querySelectorAll(selector).forEach(function (b) {
+      var val = +b.dataset[attr];
+      b.setAttribute('aria-pressed', String(val === current));
+      b.classList.toggle('on', val === current);
+      b.addEventListener('click', function () {
+        apply(val); sClick();
+        document.querySelectorAll(selector).forEach(function (x) {
+          var xv = +x.dataset[attr];
+          x.classList.toggle('on', xv === val);
+          x.setAttribute('aria-pressed', String(xv === val));
+        });
+        b.blur();
+      });
+    });
+  }
+  function syncSegs() {
+    document.querySelectorAll('.seg-btn.lvl').forEach(function (b) {
+      b.classList.toggle('on', +b.dataset.level === level);
+      b.setAttribute('aria-pressed', String(+b.dataset.level === level));
+    });
+    document.querySelectorAll('.seg-btn.side').forEach(function (b) {
+      b.classList.toggle('on', +b.dataset.side === sidePref);
+      b.setAttribute('aria-pressed', String(+b.dataset.side === sidePref));
+    });
+  }
+  segGroup('.seg-btn.lvl', 'level', level, function (v) { level = v; opp = v; store('opp', v); });
+  segGroup('.seg-btn.side', 'side', sidePref, function (v) { sidePref = v; store('side', v); });
+  $('btn-cpu').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('cpu'); });
+  $('btn-duo').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); startLocal('duo'); });
+  $('btn-continue').addEventListener('click', function (e) { e.currentTarget.blur(); sClick(); continueGame(); });
+  $('btn-online').addEventListener('click', function (e) {
+    e.currentTarget.blur(); sClick();
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({ game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Mill', onReady: startOnline, onCancel: openMenu });
   });
+  $('btn-pause').addEventListener('click', function (e) { e.currentTarget.blur(); pauseGame(); });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!muted));
+    soundBtn.setAttribute('aria-label', muted ? 'Sound off' : 'Sound on');
+  }
+  function toggleSound() {
+    muted = !muted; store('muted', muted); syncSound();
+    if (!muted) sClick();
+  }
+  soundBtn.addEventListener('click', function (e) { e.currentTarget.blur(); toggleSound(); });
+  syncSound(); updateRecord(); syncContinue();
+  window.addEventListener('resize', function () { if (playing) render(); });
+  document.addEventListener('pewplay-theme', function () { if (playing) render(); });
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      hiddenSince = performance.now();
+      if (playing && mode !== 'online' && !panelOpen) pauseGame();
+    } else hiddenSince = 0;
+  });
+  window.addEventListener('pagehide', leaveOnline);
+
+  /* demo positions for screenshots, as in the original (?demo=1..3) */
+  function demo(n) {
+    mode = 'cpu'; humanColor = 1; playing = true; paused = false; timers = [];
+    showStage();
+    resetGame();
+    var seq = { 1: [0, 9, 2, 17, 4, 21, 23, 13],
+                2: [0, 9, 2, 17, 4, 21, 23, 13, 6, 15, 18, 10, 20, 11, 8, 3, 12, 22],
+                3: [0, 9, 2, 17] }[n] || [];
+    seq.forEach(function (i) {
+      if (S.b[i]) return;
+      var st = applyMove(S, S.turn, [-1, i]);
+      S.b = st.b; S.hand = st.hand; S.on = st.on;
+      S.turn = 3 - S.turn;
+    });
+    if (n === 3) {
+      var st3 = applyMove(S, 1, [-1, 1]);
+      S.b = st3.b; S.hand = st3.hand; S.on = st3.on;
+      S.turn = 1; S.removing = true;
+      S.last = { kind: 'move', mover: 1, from: -1, to: 1, rem: -1, mill: [0, 1, 2] };
+    } else {
+      S.turn = 1;
+      S.last = { kind: 'move', mover: 2, from: -1, to: seq[seq.length - 1], rem: -1, mill: null };
+    }
+    render();
+  }
+
+  /* ---------- main loop: timers and online heartbeat ---------- */
+  var last = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    var dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && (!paused || mode === 'online')) {
+      for (var i = timers.length - 1; i >= 0; i--) {
+        timers[i].t -= dt;
+        if (timers[i].t <= 0) { var fn = timers[i].fn; timers.splice(i, 1); fn(); }
+      }
+    }
+    if (mode === 'online' && room && playing) {
+      beatTimer -= dt;
+      if (beatTimer <= 0) { beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var vv = view();
+      var silent = (now - lastPeerSeen) / 1000;
+      if (silent > 30 && vv && !vv.over) { leftAlone('Your rival lost the connection or closed the game.'); lastPeerSeen = now; }
+      else if (silent > 9 && !panelOpen && vv && !vv.over && !waitingShown) {
+        waitingShown = true;
+        showPanel('Online', 'Waiting…', 'Waiting for your rival…', 'Keep waiting', hidePanel, 'Leave game', openMenu);
+      }
+      if (silent <= 9) waitingShown = false;
+      if (hiddenSince && now - hiddenSince > 15000) openMenu();
+    }
+  }
+  resetGame();
+  playing = false;
+  var demoN = /[?&]demo=([1-3])/.exec(location.search);
+  if (demoN) demo(+demoN[1]);
+  requestAnimationFrame(frame);
 })();

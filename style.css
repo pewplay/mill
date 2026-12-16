@@ -40,7 +40,7 @@ html[data-theme="light"] #stage {
   background: radial-gradient(90% 70% at 50% 42%, #f3e2c7 0%, #e8cf9f 55%, #d9b878 100%);
   color: #3a2414;
 }
-#board-wrap { flex: 0 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#board-wrap { flex: 0 1 auto; min-width: 0; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 #board {
   position: relative; border-radius: 18px; touch-action: manipulation;
   width: min(calc(100vw - 330px), calc(100dvh - 150px), 680px);
@@ -111,7 +111,9 @@ html[data-theme="light"] #result, html[data-theme="light"] #hint { text-shadow: 
 @media (max-width: 560px) {
   .chip { font-size: 12px; padding: 6px 9px; }
   #hud-score { display: none; }
-  .hand .mini { width: 14px; height: 14px; }
+  .hand { gap: 2px; font-size: 11px; }
+  .hand .mini { width: 11px; height: 11px; flex: none; }
+  .hand .hand-label { margin: 0 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .pt.removable .piece { animation: none; }

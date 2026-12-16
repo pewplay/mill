@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Mill",
-  "description": "Form mills of three to capture your opponent's pieces in classic Nine Men's Morris. Play the computer, a friend here, or online — free in your browser.",
-  "about": "Mill, also known as Nine Men's Morris, is a strategy game that has been played for centuries on boards carved into wood and stone. The board is made of three nested squares joined by lines, giving 24 points where the pieces stand.\n\nEach player has nine pieces. The game starts with the placing phase: players take turns putting one piece on any empty point. Once all pieces are placed, the moving phase begins and you slide a piece along a line to a free neighbouring point. Whenever you line up three of your pieces along a line, you have made a mill and you remove one of your opponent's pieces. Pieces inside a mill are protected unless there is nothing else to take.\n\nWhen a player is down to three pieces, those pieces can fly to any empty point, which makes the endgame tense. You win when your opponent has only two pieces left or cannot move at all.\n\nPlay the computer at three levels, a friend on the same device, or a friend online with a code. A Hint button shows the strongest move, and a game against the computer or a friend can be continued later.",
-  "howToPlay": "Tap an empty point to place a piece. When all pieces are placed, tap one of your pieces and then a glowing connected point to move it. Line up three pieces to make a mill, then tap a glowing opponent piece to remove it. With three pieces left you may fly to any empty point. Reduce your opponent to two pieces or block every move to win. Press H for a hint and Z to undo.",
+  "description": "Form mills of three on a carved wooden board to capture your opponent's pieces in classic Nine Men's Morris. Play the computer, a friend here, or online — free in your browser.",
+  "about": "Mill, also known as Nine Men's Morris, is a strategy game that has been played for centuries on boards carved into wood and stone. The board is made of three nested squares joined by lines, giving 24 points where the pieces stand.\n\nEach player has nine pieces. The game starts with the placing phase: players take turns putting one piece on any empty point. Once all pieces are placed, the moving phase begins and you slide a piece along a line to a free neighbouring point. Whenever you line up three of your pieces along a line, you have made a mill and you remove one of your opponent's pieces. Pieces inside a mill are protected unless there is nothing else to take.\n\nWhen a player is down to three pieces, those pieces can fly to any empty point, which makes the endgame tense. You win when your opponent has only two pieces left or cannot move at all.\n\nPlay the computer at three levels (Easy, Normal and Hard, as Light, Dark or alternating colours), a friend on the same device, or a friend online with a code or a quick match. The big counters at the top show how many pieces each side has left, and the trays under the board hold the pieces still in hand. A Hint button shows the strongest move, Undo takes a move back, and a game against the computer or a friend can be continued later. The red button at the top right switches to fullscreen, and online a small ping readout sits at the bottom left.",
+  "howToPlay": "Tap an empty point to place a piece. When all pieces are placed, tap one of your pieces and then a glowing connected point to move it. Line up three pieces to make a mill, then tap a glowing opponent piece to remove it. With three pieces left you may fly to any empty point. Reduce your opponent to two pieces or block every move to win. Press H for a hint and Z to undo; the red button at the top right is fullscreen.",
   "controls": [
     {
       "input": "Tap / Click",
@@ -23,11 +23,15 @@
     },
     {
       "input": "Esc / P",
-      "action": "Pause"
+      "action": "Pause (Esc leaves fullscreen first)"
     },
     {
       "input": "M",
       "action": "Sound on or off"
+    },
+    {
+      "input": "Red button (top right)",
+      "action": "Fullscreen on or off"
     }
   ],
   "tips": [
@@ -56,6 +60,10 @@
     {
       "question": "How strong is the computer?",
       "answer": "Easy looks one move ahead, Normal sees your next reply, and Hard plans several moves ahead with a search that values pieces, mills and mobility."
+    },
+    {
+      "question": "What do the big numbers at the top mean?",
+      "answer": "They count each side's pieces still in the game, in hand plus on the board. The line under each number says how many are still to place, and the trays under the board show them."
     }
   ],
   "category": "Board",

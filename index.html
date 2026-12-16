@@ -3,12 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2b1d12">
+  <meta name="theme-color" content="#e8cf9f">
   <title>Mill</title>
   <script src="ui/pewplay-theme.js"></script>
   <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="ui/pewplay-estetica.css">
 </head>
 <body>
   <!-- Original PewPlay mark: the three nested squares with light and dark pieces. -->
@@ -37,10 +36,26 @@
   </svg>
 
   <main id="app">
-    <div id="hud" class="hidden" aria-live="polite">
-      <span id="hud-turn" class="chip turn"></span>
-      <span id="hud-score" class="chip"></span>
+    <div id="hud-mode" class="hidden">
+      <div class="mode-name" id="hud-mode-name">vs Computer</div>
+      <div class="mode-sub" id="hud-mode-sub">Nine pieces each</div>
     </div>
+
+    <div id="scoreboard" class="hidden" aria-live="polite">
+      <div class="sb-side left" id="sb-side-1">
+        <div class="sb-name" id="sb-name-1">● Light</div>
+        <div class="sb-score" id="sb-score-1">9</div>
+        <div class="sb-sub" id="sb-sub-1">9 in hand</div>
+      </div>
+      <div class="sb-mid"><span>3 IN A ROW</span><span>= A MILL</span><span class="sb-turn" id="sb-turn"></span></div>
+      <div class="sb-side right" id="sb-side-2">
+        <div class="sb-name" id="sb-name-2">■ Dark</div>
+        <div class="sb-score" id="sb-score-2">9</div>
+        <div class="sb-sub" id="sb-sub-2">9 in hand</div>
+      </div>
+    </div>
+
+    <div id="ping" class="hidden"><span class="dot">●</span> <span id="ping-ms">– ms</span></div>
 
     <section id="stage" class="hidden" aria-label="Mill board">
       <div id="board-wrap">
@@ -78,7 +93,10 @@
     </section>
 
     <div class="topbar">
-      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+      <button id="btn-fullscreen" class="pp-iconbtn" type="button" aria-label="Enter fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btn-pause" class="pp-iconbtn hidden" type="button" aria-label="Pause">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
       <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
@@ -92,14 +110,14 @@
           <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-board"/></svg>
           <div>
             <h1 id="start-title" class="pp-start-title">Mill</h1>
-            <p class="pp-start-lead">Place your nine pieces, then move them along the lines. Every row of three — a mill — takes an enemy piece.</p>
+            <p class="pp-start-lead">Place your nine pieces on the carved wooden board, then slide them along the lines. Every row of three — a mill — takes an enemy piece. Tap a point to play; the red button top-right is fullscreen.</p>
           </div>
         </header>
         <div class="pp-modes">
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2b1d12"/><use href="#i-board" x="45" y="5" width="70" height="70"/><rect x="6" y="8" width="40" height="16" rx="8" fill="#1a0f08"/><text x="26" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#ffd166">CPU</text></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#5a3a20"/><use href="#i-board" x="35" y="0" width="90" height="90"/><rect x="6" y="8" width="40" height="16" rx="8" fill="#1a0f08"/><text x="26" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#ffd166">CPU</text></svg>
             <h2 class="pp-mode-title">vs Computer</h2>
-            <p class="pp-mode-text">● Light moves first. Alternate swaps your colour every game, as before.</p>
+            <p class="pp-mode-text">● Light moves first. Pick a level and your colour — Alternate swaps it every game. Hint and Undo help while you learn.</p>
             <div class="pp-seg" role="group" aria-label="Computer level">
               <button class="seg-btn lvl" type="button" data-level="0">Easy</button>
               <button class="seg-btn lvl" type="button" data-level="1">Normal</button>
@@ -113,15 +131,15 @@
             <button id="btn-cpu" class="pp-btn primary" type="button">Play</button>
           </article>
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2b1d12"/><use href="#i-board" x="45" y="5" width="70" height="70"/><circle cx="18" cy="76" r="9" fill="#efe3c8"/><text x="18" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#5a3d1a">1</text><rect x="133" y="67" width="18" height="18" rx="4" fill="#3a2a20"/><text x="142" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#ffe7c2">2</text></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#5a3a20"/><use href="#i-board" x="35" y="0" width="90" height="90"/><circle cx="18" cy="76" r="9" fill="#efe3c8"/><text x="18" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#5a3d1a">1</text><rect x="133" y="67" width="18" height="18" rx="4" fill="#3a2a20"/><text x="142" y="80" text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="800" fill="#ffe7c2">2</text></svg>
             <h2 class="pp-mode-title">2 players</h2>
-            <p class="pp-mode-text">● Light against ■ Dark on this device, taking turns.</p>
+            <p class="pp-mode-text">● Light against ■ Dark on this device, taking turns on the same board.</p>
             <button id="btn-duo" class="pp-btn primary" type="button">Play</button>
           </article>
           <article class="pp-mode">
-            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#2b1d12"/><use href="#i-board" x="45" y="12" width="70" height="70"/><path d="M64 14a22 22 0 0 1 32 0M70 20a13 13 0 0 1 20 0" fill="none" stroke="#ffd166" stroke-width="3" stroke-linecap="round"/></svg>
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#5a3a20"/><use href="#i-board" x="35" y="0" width="90" height="90"/><path d="M64 14a22 22 0 0 1 32 0M70 20a13 13 0 0 1 20 0" fill="none" stroke="#ffd166" stroke-width="3" stroke-linecap="round"/></svg>
             <h2 class="pp-mode-title">Online</h2>
-            <p class="pp-mode-text">Play a friend with a code, or a quick match. The host is ● Light and arbitrates.</p>
+            <p class="pp-mode-text">Play a friend with a code, or a quick match. The host is ● Light; ping sits bottom-left.</p>
             <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
           </article>
         </div>
@@ -150,6 +168,5 @@
   <script src="multiplayer/pewplay-mp.js"></script>
   <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="game.js"></script>
-  <script src="ui/pewplay-estetica.js"></script>
 </body>
 </html>

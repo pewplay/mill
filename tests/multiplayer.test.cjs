@@ -141,8 +141,8 @@ const worstPlay = (s, c) => {
   const info = async p => p.evaluate(() => {
     const pts = [...document.querySelectorAll('#points .pt')];
     return {
-      hudTurn: document.getElementById('hud-turn').textContent,
-      hudScore: document.getElementById('hud-score').textContent,
+      hudTurn: document.getElementById('sb-turn').textContent,
+      hudScore: document.getElementById('sb-name-1').textContent + ' ' + document.getElementById('sb-score-1').textContent + ' - ' + document.getElementById('sb-score-2').textContent + ' ' + document.getElementById('sb-name-2').textContent,
       result: document.getElementById('result').textContent,
       hint: document.getElementById('hint').textContent,
       board: pts.map(b => b.classList.contains('p1') ? 1 : b.classList.contains('p2') ? 2 : 0),
